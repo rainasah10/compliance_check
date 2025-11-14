@@ -1,40 +1,57 @@
-import csv
 import paramiko
+import time
+import csv
 
-ssh_client=paramiko.SSHClient()
+class ServerAutomation:
+    def __init__(self, servers, username, password, retries=3, backoff=2):
+        self.servers = servers
+        self.username = username
+        self.password = password
+        self.retries = retries
+        self.backoff = backoff
 
-f=open("C:\\Users\\DELL\\Desktop\\abc.csv","r")
-re=csv.reader(f)
-header=next(re)
-router=dict()
-for row in re:
-    router[row[0]]={"Switch IP":row[1],"Login ID":row[2]," Encrypted Password":row[3],"Ecrypted Enable Password":row[4],"Port":row[5]}
-    #row=[i.replace("","")for i in row]
-    print(router)
-print("Connecting to {router["Switch IP"]}")
-try:
-    ssh_client.coneect(**router,look_for_keys=False,allow_agent=False)
-    if ssh_client.get_transport().is_active==True:
-        print("We are connected to the switch IP {router["Switch IP"]}")
+    def run_command(self, server, command):
+        """Run a command on a remote server with retries."""
+        for attempt in range(1, self.retries + 1):
+            try:
+                client = paramiko.SSHClient()
+                client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+                client.connect(server, username=self.username, password=self.password, timeout=10)
 
-except Exception as e:
-    with open(filename,"_log.txt",a) as f:
-        print("IP Address is not connected",e,file=f)
+                stdin, stdout, stderr = client.exec_command(command)
+                output = stdout.read().decode().strip()
+                error = stderr.read().decode().strip()
+                client.close()
 
-#Checking port status in python
-shell=ssh_client.invoke_shell()
-shell.send("Show interfaces stata \n")
-output=shell.recv(10000)
-output=output.decode('utf-8')#converting from binary to str
-second_lines=output.splitlines()[1]
-#print(second_lines)
-if not "connected" in second_lines:
-    try:
-        shell.send("no shut\n")
-        output1=shell.recv(10000)
-        output1=output1.decode#this output should be in log file
-    except Exceptio as e:
-        with open(filename, "_log.txt", a) as f:
-            print("A Exception occured", e, file=f)
-else:
-    print(output)
+                if error:
+                    raise Exception(error)
+
+                return output
+            except Exception as e:
+                print(f"[{server}] Attempt {attempt} failed: {e}")
+                time.sleep(self.backoff ** attempt)
+        return None
+
+    def collect_uptime(self):
+        """Collect uptime for all servers and return results."""
+        results = []
+        for server in self.servers:
+            uptime = self.run_command(server, "uptime")
+            status = "SUCCESS" if uptime else "FAILED"
+            results.append({"server": server, "uptime": uptime, "status": status})
+        return results
+
+    def export_to_csv(self, results, filename="server_report.csv"):
+        """Export results to CSV."""
+        with open(filename, "w", newline="") as file:
+            writer = csv.DictWriter(file, fieldnames=["server", "uptime", "status"])
+            writer.writeheader()
+            writer.writerows(results)
+        print(f"✅ Report saved as {filename}")
+
+
+if __name__ == "__main__":
+    servers = ["192.168.1.10", "192.168.1.11"]
+    automation = ServerAutomation(servers, username="user", password="password")
+    results = automation.collect_uptime()
+    automation.export_to_csv(results)
